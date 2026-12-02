@@ -20,8 +20,7 @@ from syscore.interactive.display import (
 )
 
 from sysdata.data_blob import dataBlob
-
-
+from syslogdiag.email_via_db_interface import send_production_mail_msg
 from sysobjects.contracts import futuresContract
 from sysobjects.production.roll_state import (
     default_state,
@@ -36,7 +35,10 @@ from sysobjects.production.roll_state import (
 from sysproduction.reporting.api import reportingApi
 
 from sysproduction.reporting.report_configs import roll_report_config
-from sysproduction.reporting.reporting_functions import run_report_with_data_blob
+from sysproduction.reporting.reporting_functions import (
+    run_report_and_parse_results,
+    output_report,
+)
 from sysproduction.reporting.data.rolls import volume_contracts_in_forward_contract
 
 from sysproduction.data.positions import diagPositions, updatePositions
@@ -189,17 +191,20 @@ def update_roll_status_auto_cycle_manual_confirm(api: reportingApi, data: dataBl
             )
 
 
-def update_roll_status_full_auto(api: reportingApi, data: dataBlob):
-    days_ahead = get_days_ahead_to_consider_when_auto_cycling()
+def update_roll_status_full_auto(api: reportingApi, data: dataBlob, interactive: bool = True):
+    days_ahead = get_days_ahead_to_consider_when_auto_cycling(interactive)
     instrument_list = get_list_of_instruments_to_auto_cycle(
         api.data, days_ahead=days_ahead
     )
-    auto_parameters = get_auto_roll_parameters(data)
+    auto_parameters = get_auto_roll_parameters(data, interactive=interactive)
 
     for instrument_code in instrument_list:
         roll_data = setup_roll_data_with_state_reporting(api.data, instrument_code)
         roll_state_required = auto_selected_roll_state_instrument(
-            api=api, roll_data=roll_data, auto_parameters=auto_parameters
+            api=api,
+            roll_data=roll_data,
+            auto_parameters=auto_parameters,
+            interactive=interactive
         )
 
         if roll_state_required is no_change_required:
@@ -211,15 +216,20 @@ def update_roll_status_full_auto(api: reportingApi, data: dataBlob):
                 original_roll_state=roll_data.original_roll_status,
                 roll_state_required=roll_state_required,
                 confirm_adjusted_price_change=False,
+                interactive=interactive,
             )
 
 
-def get_days_ahead_to_consider_when_auto_cycling() -> int:
+def get_days_ahead_to_consider_when_auto_cycling(interactive: bool = True) -> int:
+    default_days_ahead = 10
+    if not interactive:
+        return default_days_ahead
+    
     days_ahead = get_input_from_user_and_convert_to_type(
         "How many days ahead should I look for expiries?",
         type_expected=int,
         allow_default=True,
-        default_value=10,
+        default_value=default_days_ahead,
     )
 
     return days_ahead
@@ -283,15 +293,22 @@ class autoRollParameters:
 ASK_FOR_STATE = "Ask"
 
 
-def get_auto_roll_parameters(data: dataBlob) -> autoRollParameters:
+def get_auto_roll_parameters(data: dataBlob, interactive: bool = True) -> autoRollParameters:
     default_parameters = default_auto_roll_parameters(data)
-    print("Auto roll parameters: %s" % str(default_parameters))
-    use_default = true_if_answer_is_yes("Use default parameters? [no to change]")
+
+    if interactive:
+        print("Auto roll parameters: %s" % str(default_parameters))
+        use_default = true_if_answer_is_yes("Use default parameters? [no to change]")
+    else:
+        use_default = True
+        
     auto_parameters = get_auto_roll_parameters_potentially_using_default(
         data=data, use_default=use_default
     )
-    describe_roll_rules_from_parameters(auto_parameters)
-    input("Press return to continue (or CTRL-C to abort)")
+    
+    if interactive:
+        describe_roll_rules_from_parameters(auto_parameters)
+        input("Press return to continue (or CTRL-C to abort)")
 
     return auto_parameters
 
@@ -426,17 +443,25 @@ def auto_selected_roll_state_instrument(
     api: reportingApi,
     roll_data: RollDataWithStateReporting,
     auto_parameters: autoRollParameters,
+    interactive: bool = True,
 ) -> RollState:
-    run_roll_report(api, roll_data.instrument_code)
+    roll_report = run_roll_report(api, roll_data.instrument_code)        
+        
+    original_roll_status = roll_data.original_roll_status
+
     roll_state_required = suggest_roll_state_for_instrument(
         roll_data=roll_data, auto_parameters=auto_parameters
     )
     if roll_state_required == ASK_FOR_STATE:
-        print("Have to input roll state (recommend Force, Force_Outright or Close)")
-        current_state = roll_data.original_roll_status.name
-        roll_state_required = get_roll_state_required(roll_data, default_state=current_state)
+        if interactive:
+            print("Have to input roll state (recommend Force, Force_Outright or Close)")
+            current_state = original_roll_status.name
+            roll_state_required = get_roll_state_required(roll_data, default_state=current_state)
+        else:
+            subject = f"Roll decision required: {roll_data.instrument_code}"
+            send_production_mail_msg(api.data, roll_report.text, subject)
+            return no_change_required
 
-    original_roll_status = roll_data.original_roll_status
     if original_roll_status == roll_state_required:
         print_with_landing_strips_around(
             "Roll status already set to %s for %s: not changing"
@@ -611,9 +636,9 @@ def manually_update_roll_state_for_code(
 def run_roll_report(api: reportingApi, instrument_code: str):
     config = roll_report_config.new_config_with_modified_output("console")
     config.modify_kwargs(instrument_code=instrument_code, reporting_api=api)
-    report_results = run_report_with_data_blob(config, api.data)
-    if report_results is failure:
-        raise Exception("Can't run roll report, so can't change status")
+    parsed_report = run_report_and_parse_results(config, api.data)
+    output_report(parsed_report=parsed_report, report_config=config, data=api.data)
+    return parsed_report
 
 
 def get_roll_state_required(
@@ -705,6 +730,7 @@ def modify_roll_state(
     original_roll_state: RollState,
     roll_state_required: RollState,
     confirm_adjusted_price_change: bool = True,
+    interactive: bool = True,
 ):
     if roll_state_required == original_roll_state:
         return
@@ -724,6 +750,7 @@ def modify_roll_state(
             instrument_code=instrument_code,
             original_roll_state=original_roll_state,
             confirm_adjusted_price_change=confirm_adjusted_price_change,
+            interactive=interactive,
         )
 
     ## Following roll states require trading: force, forceoutright, close
@@ -753,6 +780,7 @@ def state_change_to_roll_adjusted_prices(
     instrument_code: str,
     original_roll_state: RollState,
     confirm_adjusted_price_change: bool = True,
+    interactive: bool = True,
 ):
     # Going to roll adjusted prices
     update_positions = updatePositions(data)
@@ -761,6 +789,7 @@ def state_change_to_roll_adjusted_prices(
         data=data,
         instrument_code=instrument_code,
         confirm_adjusted_price_change=confirm_adjusted_price_change,
+        interactive=interactive,
     )
 
     if roll_result is success:
@@ -772,15 +801,23 @@ def state_change_to_roll_adjusted_prices(
 
         update_positions.set_roll_state(instrument_code, default_state)
     else:
-        data.log.debug(
-            "Something has gone wrong with rolling adjusted of %s! Returning roll state to previous state of %s"
-            % (instrument_code, original_roll_state)
+        msg = (
+            f"Failed to roll {instrument_code}!"
+            f"Returning roll state to previous state of {original_roll_state}"
         )
+        if interactive:
+            data.log.debug(msg)
+        else:
+            data.log.critical(msg)
+        
         update_positions.set_roll_state(instrument_code, original_roll_state)
 
 
 def roll_adjusted_and_multiple_prices(
-    data: dataBlob, instrument_code: str, confirm_adjusted_price_change: bool = True
+    data: dataBlob,
+    instrument_code: str,
+    confirm_adjusted_price_change: bool = True,
+    interactive: bool = True,
 ) -> status:
     """
     Roll multiple and adjusted prices
@@ -789,6 +826,8 @@ def roll_adjusted_and_multiple_prices(
 
     :param data: dataBlob
     :param instrument_code: str
+    :param confirm_adjusted_price_change: bool
+    :param interactive: bool
     :return:
     """
     print(landing_strip(80))
@@ -796,7 +835,7 @@ def roll_adjusted_and_multiple_prices(
     print("Rolling adjusted prices!")
     print("")
     rolling_adj_and_mult_object = get_roll_adjusted_multiple_prices_object(
-        data=data, instrument_code=instrument_code
+        data=data, instrument_code=instrument_code, interactive=interactive
     )
     if rolling_adj_and_mult_object is failure:
         print("Error when trying to calculate roll prices")
@@ -833,6 +872,7 @@ def roll_adjusted_and_multiple_prices(
 def get_roll_adjusted_multiple_prices_object(
     data: dataBlob,
     instrument_code: str,
+    interactive: bool = True,
 ) -> rollingAdjustedAndMultiplePrices:
     ## returns failure if goes wrong
     try:
@@ -848,7 +888,7 @@ def get_roll_adjusted_multiple_prices_object(
         ## Possibly forward fill
         rolling_adj_and_mult_object = (
             _get_roll_adjusted_multiple_prices_object_ffill_option(
-                data, instrument_code
+                data, instrument_code, interactive=interactive
             )
         )
 
@@ -856,16 +896,18 @@ def get_roll_adjusted_multiple_prices_object(
 
 
 def _get_roll_adjusted_multiple_prices_object_ffill_option(
-    data: dataBlob, instrument_code: str
+    data: dataBlob, instrument_code: str, interactive: bool = True
 ) -> rollingAdjustedAndMultiplePrices:
     ## returns failure if goes wrong
-    try_forward_fill = true_if_answer_is_yes(
-        "Do you want to try forward filling prices first (less accurate, but guarantees roll)? [y/n]"
-    )
-
-    if not try_forward_fill:
-        print("OK, nothing I can do")
-        return failure
+    
+    if interactive:
+        try_forward_fill = true_if_answer_is_yes(
+            "Do you want to try forward filling prices first (less accurate, but guarantees roll)? [y/n]"
+        )
+    
+        if not try_forward_fill:
+            print("OK, nothing I can do")
+            return failure
 
     try:
         rolling_adj_and_mult_object = rollingAdjustedAndMultiplePrices(
@@ -885,7 +927,10 @@ def _get_roll_adjusted_multiple_prices_object_ffill_option(
 
 
 def check_trading_limits_for_roll_state(
-    data: dataBlob, roll_state_required: RollState, instrument_code: str
+    data: dataBlob,
+    roll_state_required: RollState,
+    instrument_code: str,
+    interactive: bool = True,
 ):
     trading_required = roll_state_required in [
         RollState.Force,
@@ -906,14 +951,17 @@ def check_trading_limits_for_roll_state(
         proposed_trade_qty=abs_trades_required_for_roll,
     )
     if trades_possible < abs_trades_required_for_roll:
-        print("**** WARNING ****")
-        print(
-            "Roll for %s requires %d contracts, but we can only trade %d today"
-            % (instrument_code, abs_trades_required_for_roll, trades_possible)
-        )
-        print(
-            "Use interactive controls/trade limits to set higher limit (and don't forget to reset afterwards)"
-        )
+        if interactive:
+            print("**** WARNING ****")
+            print(
+                "Roll for %s requires %d contracts, but we can only trade %d today"
+                % (instrument_code, abs_trades_required_for_roll, trades_possible)
+            )
+            print(
+                "Use interactive controls/trade limits to set higher limit (and don't forget to reset afterwards)"
+            )
+        else:
+            data.log.critical(f"{instrument_code} trade limits too low to roll!")
 
 
 def calculate_abs_trades_required_for_roll(

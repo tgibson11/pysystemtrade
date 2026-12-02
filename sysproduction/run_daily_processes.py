@@ -8,6 +8,7 @@ from sysproduction.run_reports import run_reports
 from sysproduction.run_stack_handler import run_stack_handler
 from sysproduction.run_strategy_order_generator import run_strategy_order_generator
 from sysproduction.run_systems import run_systems
+from sysproduction.run_update_roll_status import run_update_roll_status
 from sysproduction.startup import startup
 
 
@@ -18,6 +19,8 @@ def run_daily_processes():
     run_daily_fx_and_contract_updates()
     run_daily_price_updates()
     run_daily_update_multiple_adjusted_prices()
+
+    run_update_roll_status()
 
     run_systems()
     run_strategy_order_generator()
