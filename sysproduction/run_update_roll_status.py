@@ -1,4 +1,4 @@
-from update_roll_status import updateRollStatus
+from sysproduction.update_roll_status import updateRollStatus
 
 from syscontrol.run_process import processToRun
 from sysdata.data_blob import dataBlob

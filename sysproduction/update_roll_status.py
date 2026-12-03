@@ -1,4 +1,4 @@
-from interactive_update_roll_status import (
+from sysproduction.interactive_update_roll_status import (
     interactive_update_roll_status,
     update_roll_status_full_auto,
 )
