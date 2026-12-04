@@ -459,7 +459,9 @@ def auto_selected_roll_state_instrument(
             roll_state_required = get_roll_state_required(roll_data, default_state=current_state)
         else:
             subject = f"Roll decision required: {roll_data.instrument_code}"
-            send_production_mail_msg(api.data, roll_report.text, subject)
+            send_production_mail_msg(
+                api.data, roll_report.text, subject, email_is_report=True
+            )
             return no_change_required
 
     if original_roll_status == roll_state_required:
