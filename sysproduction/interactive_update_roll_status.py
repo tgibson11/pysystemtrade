@@ -489,6 +489,9 @@ def suggest_roll_state_for_instrument(
     getting_close_to_desired_roll_date = check_if_getting_close_to_desired_roll_date(
         roll_data=roll_data, auto_parameters=auto_parameters
     )
+    on_or_after_desired_roll_date = check_if_on_or_after_desired_roll_date(
+        roll_data=roll_data, auto_parameters=auto_parameters
+    )
     no_position_held = roll_data.position_priced_contract == 0
     expired_and_auto_rolling_expired = check_if_expired_and_auto_rolling_expired(
         roll_data=roll_data, auto_parameters=auto_parameters
@@ -509,12 +512,12 @@ def suggest_roll_state_for_instrument(
             return RollState.Roll_Adjusted
         else:
             ## liquid forward, with position held
-            if getting_close_to_desired_roll_date:
-                ## liquid forward, with position, close to expiry
+            if on_or_after_desired_roll_date:
+                ## liquid forward, with position, on or after desired roll date
                 ##   Up to the user to decide
                 return auto_parameters.default_roll_state_if_undecided
             else:
-                ## liquid forward, with position held, not close to expiring
+                ## liquid forward, with position held, prior to desired roll date
                 return RollState.Passive
     else:
         # forward illiquid
@@ -561,6 +564,13 @@ def check_if_getting_close_to_desired_roll_date(
 ):
     ## close to desired roll date, not technically 'expiry'
     return roll_data.days_until_roll < auto_parameters.near_expiry_days
+
+
+def check_if_on_or_after_desired_roll_date(
+    roll_data: RollDataWithStateReporting,
+    auto_parameters: autoRollParameters,
+):
+    return roll_data.days_until_roll <= 0
 
 
 def check_if_expired_and_auto_rolling_expired(
