@@ -100,6 +100,7 @@ class RollDataWithStateReporting(object):
     relative_volume: float
     absolute_forward_volume: int
     days_until_expiry: int
+    days_until_carry_expiry: int
 
     @property
     def original_roll_status_as_string(self):
@@ -489,8 +490,9 @@ def suggest_roll_state_for_instrument(
     getting_close_to_desired_roll_date = check_if_getting_close_to_desired_roll_date(
         roll_data=roll_data, auto_parameters=auto_parameters
     )
-    on_or_after_desired_roll_date = check_if_on_or_after_desired_roll_date(
-        roll_data=roll_data, auto_parameters=auto_parameters
+    on_or_after_desired_roll_date = roll_data.days_until_roll <= 0
+    price_expires_before_carry = (
+        roll_data.days_until_expiry < roll_data.days_until_carry_expiry
     )
     no_position_held = roll_data.position_priced_contract == 0
     expired_and_auto_rolling_expired = check_if_expired_and_auto_rolling_expired(
@@ -514,8 +516,11 @@ def suggest_roll_state_for_instrument(
             ## liquid forward, with position held
             if on_or_after_desired_roll_date:
                 ## liquid forward, with position, on or after desired roll date
-                ##   Up to the user to decide
-                return auto_parameters.default_roll_state_if_undecided
+                if price_expires_before_carry:
+                    return RollState.Force_Outright
+                else:
+                    ##   Up to the user to decide
+                    return auto_parameters.default_roll_state_if_undecided
             else:
                 ## liquid forward, with position held, prior to desired roll date
                 return RollState.Passive
@@ -564,13 +569,6 @@ def check_if_getting_close_to_desired_roll_date(
 ):
     ## close to desired roll date, not technically 'expiry'
     return roll_data.days_until_roll < auto_parameters.near_expiry_days
-
-
-def check_if_on_or_after_desired_roll_date(
-    roll_data: RollDataWithStateReporting,
-    auto_parameters: autoRollParameters,
-):
-    return roll_data.days_until_roll <= 0
 
 
 def check_if_expired_and_auto_rolling_expired(
@@ -710,6 +708,7 @@ def setup_roll_data_with_state_reporting(
 
     days_until_roll = diag_contracts.days_until_roll(instrument_code)
     days_until_expiry = diag_contracts.days_until_price_expiry(instrument_code)
+    days_until_carry_expiry = diag_contracts.days_until_carry_expiry(instrument_code)
 
     relative_volume = relative_volume_in_forward_contract_versus_price(
         data=data, instrument_code=instrument_code
@@ -731,6 +730,7 @@ def setup_roll_data_with_state_reporting(
         relative_volume=relative_volume,
         absolute_forward_volume=absolute_forward_volume,
         days_until_expiry=days_until_expiry,
+        days_until_carry_expiry=days_until_carry_expiry,
     )
 
     return roll_data_with_state
