@@ -515,15 +515,12 @@ def suggest_roll_state_for_instrument(
             return RollState.Roll_Adjusted
         else:
             ## liquid forward, with position held
-            if on_or_after_desired_roll_date:
-                ## liquid forward, with position, on or after desired roll date
-                if price_expires_before_carry:
-                    return RollState.Force_Outright
-                elif not carry_expired:
-                    return RollState.Passive
-                else:
-                    ##   Up to the user to decide
-                    return auto_parameters.default_roll_state_if_undecided
+            if price_expires_before_carry and on_or_after_desired_roll_date:
+                ## current contract expires before carry: roll on desired roll date
+                return RollState.Force_Outright
+            elif (not price_expires_before_carry) and carry_expired:
+                ## carry contract expires before current: roll when carry expires
+                return RollState.Force_Outright
             else:
                 ## liquid forward, with position held, prior to desired roll date
                 return RollState.Passive
