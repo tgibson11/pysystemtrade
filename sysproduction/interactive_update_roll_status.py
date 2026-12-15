@@ -494,7 +494,7 @@ def suggest_roll_state_for_instrument(
     price_expires_before_carry = (
         roll_data.days_until_expiry < roll_data.days_until_carry_expiry
     )
-    carry_expired = roll_data.days_until_carry_expiry <= 0
+    carry_expiring = roll_data.days_until_carry_expiry <= 1
     no_position_held = roll_data.position_priced_contract == 0
     expired_and_auto_rolling_expired = check_if_expired_and_auto_rolling_expired(
         roll_data=roll_data, auto_parameters=auto_parameters
@@ -518,7 +518,7 @@ def suggest_roll_state_for_instrument(
             if price_expires_before_carry and on_or_after_desired_roll_date:
                 ## current contract expires before carry: roll on desired roll date
                 return RollState.Force_Outright
-            elif (not price_expires_before_carry) and carry_expired:
+            elif (not price_expires_before_carry) and carry_expiring:
                 ## carry contract expires before current: roll when carry expires
                 return RollState.Force_Outright
             else:
