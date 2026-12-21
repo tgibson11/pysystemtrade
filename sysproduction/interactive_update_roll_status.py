@@ -487,6 +487,9 @@ def suggest_roll_state_for_instrument(
     forward_liquid = check_if_forward_liquid(
         roll_data=roll_data, auto_parameters=auto_parameters
     )
+    relative_threshold_met = (
+        roll_data.relative_volume > auto_parameters.min_relative_volume
+    )
     getting_close_to_desired_roll_date = check_if_getting_close_to_desired_roll_date(
         roll_data=roll_data, auto_parameters=auto_parameters
     )
@@ -526,7 +529,10 @@ def suggest_roll_state_for_instrument(
                 return RollState.Passive
     else:
         # forward illiquid
-        if getting_close_to_desired_roll_date:
+        if carry_expiring and no_position_held and relative_threshold_met:
+            # The forward contract might never have sufficient liquidity
+            return RollState.Roll_Adjusted
+        elif getting_close_to_desired_roll_date:
             ## forward illiquid and getting close
             # We don't want to trade the forward - it's not liquid yet.
             # And we don't want to open a position or increase it in the current
