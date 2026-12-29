@@ -1,5 +1,6 @@
 from syscore.exceptions import missingContract
 from syscore.constants import success
+from syslogdiag.email_via_db_interface import send_production_mail_msg
 
 from sysobjects.contract_dates_and_expiries import contractDate, expiryDate
 from sysobjects.contracts import futuresContract, listOfFuturesContracts
@@ -10,6 +11,8 @@ from sysdata.data_blob import dataBlob
 from sysproduction.data.prices import diagPrices, get_valid_instrument_code_from_user
 from sysproduction.data.contracts import dataContracts
 from sysproduction.data.broker import dataBroker
+from sysproduction.interactive_update_roll_status import run_roll_report
+from sysproduction.reporting.api import reportingApi
 
 ALL_INSTRUMENTS = "ALL"
 
@@ -423,9 +426,12 @@ def check_key_contracts_have_not_expired(instrument_code: str, data: dataBlob):
     ]
 
     if any(list_of_expired_ids):
-        data.log.critical(
-            "A key contract for %s has expired - *** YOU NEED TO ROLL ***"
-            % instrument_code
+        msg = f"A key contract for {instrument_code} has expired - *** YOU NEED TO ROLL ***"
+        data.log.warning(msg)
+        api = reportingApi(data)
+        roll_report = run_roll_report(api, instrument_code)
+        send_production_mail_msg(
+            data, roll_report.text, subject=msg, email_is_report=True
         )
     else:
         data.log.debug("All key contracts for %s are still active" % instrument_code)
